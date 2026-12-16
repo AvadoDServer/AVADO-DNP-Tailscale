@@ -12,7 +12,7 @@
 # Base images, pinned by digest (the multi-arch index digest). The tag is only
 # a label; the digest decides. Update tag and digest together: get the digest
 # with `docker buildx imagetools inspect <image>:<tag>` (the "Digest:" line).
-ARG TAILSCALE_IMAGE=tailscale/tailscale:v1.106.5@sha256:9119cc18a8d35d208f30dab95072c4311516c05f2419bc58b6f380008d10b387
+ARG TAILSCALE_IMAGE=tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
 ARG NODE_IMAGE=node:22.23.4-bookworm@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd
 ARG NODE_SLIM_IMAGE=node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
 
