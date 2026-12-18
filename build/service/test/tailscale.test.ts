@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
@@ -18,7 +18,7 @@ const RUNNING = {
   BackendState: "Running",
   Version: "1.104.4",
   AuthURL: "",
-  Self: { DNSName: "avado.tail1234.ts.net.", TailscaleIPs: ["100.101.102.103", "fd7a::1"], PrimaryRoutes: ["172.33.0.0/16"] },
+  Self: { DNSName: "avado.tail1234.ts.net.", TailscaleIPs: ["100.101.102.103", "fd7a::1"], PrimaryRoutes: ["172.33.0.0/23"] },
   CurrentTailnet: { Name: "owner@example.com" },
 };
 const SERVE_ON = { Web: { "avado.tail1234.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8100" } } } }, AllowFunnel: {} };
@@ -32,7 +32,7 @@ function fake(state: { status: unknown; serve: unknown; prefs?: unknown }) {
       calls.push(args);
       if (args[0] === "status") return { stdout: JSON.stringify(state.status), stderr: "" };
       if (args[0] === "serve" && args[1] === "status") return { stdout: JSON.stringify(state.serve), stderr: "" };
-      if (args[0] === "debug") return { stdout: JSON.stringify(state.prefs ?? { AdvertiseRoutes: ["172.33.0.0/16"] }), stderr: "" };
+      if (args[0] === "debug") return { stdout: JSON.stringify(state.prefs ?? { AdvertiseRoutes: ["172.33.0.0/23"] }), stderr: "" };
       return { stdout: "", stderr: "" };
     },
     spawnUp: (args) => {
@@ -43,15 +43,17 @@ function fake(state: { status: unknown; serve: unknown; prefs?: unknown }) {
   return { ts: new Tailscale(config, silentLogger, deps), calls, spawned };
 }
 
-test("a login from the page uses the same settings as containerboot: AVADO network, exit node, no tailnet DNS, no routes taken", () => {
+test("a login from the page uses the same settings as containerboot: AVADO network, no exit node, no tailnet DNS, no routes taken", () => {
   const up = commands(config).up({});
   assert.ok(up.includes("--reset"));
   assert.ok(up.includes("--accept-dns=false"));
   assert.ok(up.includes("--accept-routes=false"));
-  assert.ok(up.includes("--advertise-routes=172.33.0.0/16"));
+  // one route: it holds every AVADO address and is narrower than the 172.33.0.0/22 a computer still
+  // joined to another AVADO's ZeroTier network gets
+  assert.ok(up.includes("--advertise-routes=172.33.0.0/23"));
   assert.ok(up.includes("--hostname=avado"));
-  // DAppNode's default TS_EXTRA_ARGS
-  assert.ok(up.includes("--advertise-exit-node"));
+  // an exit node only when the owner switches it on
+  assert.ok(!up.some((a) => a.includes("exit-node")));
   assert.ok(!up.some((a) => a.includes("auth-key") || a.includes("login-server")));
   // the key goes to tailscale in a file, never on the command line
   assert.ok(commands(config).up({ authKeyFile: "/data/.authkey-x" }).includes("--auth-key=file:/data/.authkey-x"));
@@ -72,7 +74,7 @@ test("a login from the page uses the same settings as containerboot: AVADO netwo
 
 test("auth key settings: optional, a typo never stops the app, the default network and DNS are AVADO's", () => {
   assert.equal(config.authKey, null);
-  assert.equal(config.avadoSubnet, "172.33.0.0/16");
+  assert.equal(config.avadoSubnet, "172.33.0.0/23");
   assert.equal(config.dnsServer, "172.33.1.2");
   const good = loadConfig({ TS_AUTHKEY: " tskey-auth-kAbC123CNTRL-xyzXYZ0123456789 ", PACKAGE_VERSION: "0" });
   assert.equal(good.authKey, "tskey-auth-kAbC123CNTRL-xyzXYZ0123456789");
@@ -119,7 +121,7 @@ test("login with an auth key: the key is handed over in a private file that is d
   await ts.loginWithKey("tskey-auth-kAbC123CNTRL-secret0123", "page");
   assert.equal(fileContent, "tskey-auth-kAbC123CNTRL-secret0123");
   assert.ok(!seen.flat().some((a) => a.includes("secret0123")), "key on a command line");
-  assert.ok(seen.some((a) => a[0] === "up" && a.includes("--advertise-routes=172.33.0.0/16")));
+  assert.ok(seen.some((a) => a[0] === "up" && a.includes("--advertise-routes=172.33.0.0/23")));
   assert.deepEqual(readdirSync(config.stateDir).filter((f) => f.startsWith(".authkey")), []);
 });
 
@@ -165,9 +167,9 @@ test("status: a second AVADO serving the same network, exit node, login expiry, 
   const clash = {
     ...RUNNING,
     Self: { ...RUNNING.Self, PrimaryRoutes: [], KeyExpiry: "2027-05-03T10:00:00Z", ExitNodeOption: true },
-    Peer: { a: { HostName: "avado", DNSName: "avado-1.tail1234.ts.net.", PrimaryRoutes: ["172.33.0.0/16"] }, b: { HostName: "phone", PrimaryRoutes: null } },
+    Peer: { a: { HostName: "avado", DNSName: "avado-1.tail1234.ts.net.", PrimaryRoutes: ["172.33.0.0/23"] }, b: { HostName: "phone", PrimaryRoutes: null } },
   };
-  const { ts } = fake({ status: clash, serve: {}, prefs: { AdvertiseRoutes: ["172.33.0.0/16", "0.0.0.0/0", "::/0"] } });
+  const { ts } = fake({ status: clash, serve: {}, prefs: { AdvertiseRoutes: ["172.33.0.0/23", "0.0.0.0/0", "::/0"] } });
   const s = await ts.status(true);
   assert.equal(s.routeApproved, false);
   assert.equal(s.routeClash, "avado-1");
@@ -185,6 +187,15 @@ test("status: the DNS step is done when the box's DNS is a nameserver (Override 
   assert.equal(dnsSetting({ DNS: { Resolvers: [{ Addr: "172.33.1.2" }] } }, "172.33.1.2"), "global");
   assert.equal(dnsSetting({ DNS: { Resolvers: [{ Addr: "1.1.1.1" }], Routes: { "my.ava.do": [{ Addr: "172.33.1.2" }] } } }, "172.33.1.2"), "split");
   assert.equal(dnsSetting({ DNS: { FallbackResolvers: [{ Addr: "172.33.1.2:53" }] } }, "172.33.1.2"), "not-override");
+  // both set: the restricted one decides for my.ava.do
+  assert.equal(dnsSetting({ DNS: { Resolvers: [{ Addr: "172.33.1.2" }], Routes: { "my.ava.do": [{ Addr: "172.33.1.2" }] } } }, "172.33.1.2"), "split");
+  // restricted to ava.do holds my.ava.do too; a typo does not, and neither does a longer name
+  assert.equal(dnsSetting({ DNS: { Routes: { "ava.do.": [{ Addr: "172.33.1.2" }] } } }, "172.33.1.2"), "split");
+  for (const d of ["my.avado", "tailscale.my.ava.do", "xmy.ava.do"]) assert.equal(dnsSetting({ DNS: { Routes: { [d]: [{ Addr: "172.33.1.2" }] } } }, "172.33.1.2"), "wrong-domain", d);
+  // the longest matching domain decides
+  assert.equal(dnsSetting({ DNS: { Routes: { "ava.do": [{ Addr: "172.33.1.2" }], "my.ava.do": [{ Addr: "9.9.9.9" }] } } }, "172.33.1.2"), "none");
+  // another nameserver next to the AVADO answers my.ava.do too, with an address on the internet
+  assert.equal(dnsSetting({ DNS: { Resolvers: [{ Addr: "172.33.1.2" }, { Addr: "1.1.1.1" }] } }, "172.33.1.2"), "mixed");
   assert.equal(dnsSetting({ DNS: null }, "172.33.1.2"), "none");
   assert.equal(dnsSetting({}, "172.33.1.2"), "none");
 
@@ -263,8 +274,7 @@ test("login starts `tailscale up` in the background (it returns only once logged
   await ts.login();
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]![0], "up");
-  assert.ok(spawned[0]!.includes("--advertise-routes=172.33.0.0/16"));
-  assert.ok(spawned[0]!.includes("--advertise-exit-node"));
+  assert.ok(spawned[0]!.includes("--advertise-routes=172.33.0.0/23"));
   assert.equal((await ts.status(true)).state, "logging-in");
 });
 
@@ -441,7 +451,7 @@ test("the page API: an auth key must look like one; the page gets the DNS addres
   assert.ok(calls.some((c) => c[0] === "up" && c.some((a) => a.startsWith("--auth-key=file:"))));
   const full = (await (await fetch(`${base}/api/status`, { headers: { "X-Avado-Request": "1" } })).json()) as Record<string, unknown>;
   assert.equal(full.dnsServer, "172.33.1.2");
-  assert.equal(full.subnet, "172.33.0.0/16");
+  assert.equal(full.subnet, "172.33.0.0/23");
   assert.equal(full.authKeyInSettings, false);
 });
 
@@ -453,4 +463,123 @@ test("an auth key file left by an interrupted login is removed at start", () => 
   ts.removeLeftoverKeys();
   assert.deepEqual(readdirSync(config.stateDir).filter((f) => f.startsWith(".authkey")), []);
   assert.ok(readdirSync(config.stateDir).includes("keep-me"));
+});
+
+const EXPIRES = "2027-06-16T10:00:00Z";
+const DAY = 86_400_000;
+function boxState(stateDir: string) {
+  rmSync(stateDir, { recursive: true, force: true });
+  mkdirSync(stateDir, { recursive: true });
+  const box = { now: Date.parse("2026-12-18T10:00:00Z"), status: { ...RUNNING, Self: { ...RUNNING.Self, KeyExpiry: EXPIRES as string | null } } as unknown, calls: [] as string[][] };
+  // a new Tailscale object each time: the app restarts, the volume stays
+  const start = () =>
+    new Tailscale(
+      { ...config, stateDir },
+      silentLogger,
+      {
+        exec: async (args) => {
+          box.calls.push(args);
+          return { stdout: JSON.stringify(args[0] === "status" ? box.status : args[0] === "debug" && args[1] === "prefs" ? { AdvertiseRoutes: ["172.33.0.0/23"] } : {}), stderr: "" };
+        },
+        spawnUp: () => ({ kill() {} }),
+      },
+      () => box.now,
+    );
+  return { box, start };
+}
+
+test("login expiry: a warning in the last 30 days, and an expired login is remembered over a restart", async () => {
+  const { box, start } = boxState("/tmp/avado-ts-test-expiry");
+  let s = await start().status(true);
+  assert.equal(s.keyExpiry, EXPIRES);
+  assert.equal(s.expiresSoon, false);
+  assert.equal(s.signedOut, null);
+  box.now = Date.parse(EXPIRES) - 31 * DAY;
+  assert.equal((await start().status(true)).expiresSoon, false);
+  box.now = Date.parse(EXPIRES) - 29 * DAY;
+  assert.equal((await start().status(true)).expiresSoon, true);
+
+  // expired: Tailscale restarts and only says "needs login", without the old date
+  box.now = Date.parse(EXPIRES) + 1000;
+  box.status = { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/abc123" };
+  s = await start().status(true);
+  assert.equal(s.signedOut, "expired");
+  assert.equal(s.authUrl, "https://login.tailscale.com/a/abc123");
+  // still there after another restart, and gone once signed in again
+  assert.equal((await start().status(true)).signedOut, "expired");
+  box.status = { ...RUNNING, Self: { ...RUNNING.Self, KeyExpiry: null } };
+  assert.equal((await start().status(true)).signedOut, null);
+  // key expiry is off now; a later sign-out (the AVADO removed in Machines) is not called "expired"
+  box.status = { BackendState: "NeedsLogin" };
+  assert.equal((await start().status(true)).signedOut, "signed-out");
+});
+
+test("a new AVADO, and one the owner logged out on the page, are not called expired or signed out", async () => {
+  const { box, start } = boxState("/tmp/avado-ts-test-logout");
+  box.status = { BackendState: "NeedsLogin" };
+  assert.equal((await start().status(true)).signedOut, null);
+  box.status = { ...RUNNING, Self: { ...RUNNING.Self, KeyExpiry: EXPIRES } };
+  const ts = start();
+  await ts.status(true);
+  await ts.logout();
+  box.status = { BackendState: "NeedsLogin" };
+  assert.equal((await ts.status(true)).signedOut, null);
+  assert.equal((await start().status(true)).signedOut, null);
+  // a damaged record is the same as none
+  writeFileSync("/tmp/avado-ts-test-logout/login.json", "{half");
+  assert.equal((await start().status(true)).signedOut, null);
+});
+
+test("exit node: off until the owner switches it on, and the choice survives a restart and a new login", async () => {
+  const { box, start } = boxState("/tmp/avado-ts-test-exit");
+  const ts = start();
+  await ts.setExitNode(true);
+  assert.ok(box.calls.some((c) => c.join(" ") === "set --advertise-exit-node=true"));
+  assert.equal(readFileSync("/tmp/avado-ts-test-exit/exit-node", "utf8").trim(), "true"); // start.sh reads it
+  box.calls.length = 0;
+  await start().loginWithKey("tskey-auth-kAbC123CNTRL-secret0123", "page");
+  assert.ok(box.calls.find((c) => c[0] === "up")!.includes("--advertise-exit-node=true"));
+  // 0.2.6 had it in the settings, and an update keeps those: the choice replaces it, because Tailscale
+  // refuses an argument that is there twice ("flag provided multiple times") and no login would work
+  const old = { ...config, extraArgs: ["--advertise-exit-node", "--reset", "--login-server=http://hs:8080"] };
+  const exitArgs = (o: Parameters<ReturnType<typeof commands>["up"]>[0]) => commands(old).up(o).filter((a) => /exit-node|reset|login-server/.test(a));
+  assert.deepEqual(exitArgs({ exitNode: false }), ["--reset", "--login-server=http://hs:8080", "--advertise-exit-node=false"]);
+  assert.deepEqual(exitArgs({ exitNode: true }), ["--reset", "--login-server=http://hs:8080", "--advertise-exit-node=true"]);
+  assert.deepEqual(exitArgs({}), ["--reset", "--advertise-exit-node", "--login-server=http://hs:8080"]);
+});
+
+test("status: 0.2.6's wider route still reaches the AVADO after the update, the new one waits for approval", async () => {
+  const prefs = { AdvertiseRoutes: ["172.33.0.0/23", "172.33.0.0/16"] };
+  const old = await fake({ status: { ...RUNNING, Self: { ...RUNNING.Self, PrimaryRoutes: ["172.33.0.0/16"] } }, serve: {}, prefs }).ts.status(true);
+  assert.equal(old.reachable, true);
+  assert.equal(old.routeApproved, false);
+  const none = await fake({ status: { ...RUNNING, Self: { ...RUNNING.Self, PrimaryRoutes: ["0.0.0.0/0", "::/0"] } }, serve: {}, prefs }).ts.status(true);
+  assert.equal(none.reachable, false);
+  const fresh = await fake({ status: RUNNING, serve: {} }).ts.status(true);
+  assert.equal(fresh.reachable, true);
+  assert.equal(fresh.routeApproved, true);
+});
+
+test("a key from the installer that is no longer accepted points to the sign-in button, not to another key", async () => {
+  const { start } = boxState("/tmp/avado-ts-test-key");
+  const ts = new Tailscale({ ...config, stateDir: "/tmp/avado-ts-test-key" }, silentLogger, {
+    exec: async (args) => {
+      if (args[0] === "up") throw new Error("backend error: invalid key: API key expired");
+      return { stdout: JSON.stringify(args[0] === "status" ? { BackendState: "NeedsLogin" } : {}), stderr: "" };
+    },
+    spawnUp: () => ({ kill() {} }),
+  });
+  void start;
+  await assert.rejects(ts.loginWithKey("tskey-auth-kAbC123CNTRL-secret0123", "settings"), /Sign in with Tailscale/);
+});
+
+test("the page API switches the exit node", async () => {
+  const { box, start } = boxState("/tmp/avado-ts-test-exit-api");
+  const server = http.createServer(createApp(config, silentLogger, start()));
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/exit-node`;
+  assert.equal((await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"on":true}' })).status, 403);
+  assert.equal((await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Avado-Request": "1" }, body: '{"on":true}' })).status, 200);
+  assert.ok(box.calls.some((c) => c.join(" ") === "set --advertise-exit-node=true"));
 });

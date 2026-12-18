@@ -1,17 +1,18 @@
 /**
  * Talks to tailscaled with the tailscale CLI. tailscaled itself is run by Tailscale's own
  * containerboot, set up like DAppNode's package (kernel mode, TS_ROUTES, TS_EXTRA_ARGS,
- * TS_AUTH_ONCE, state in the volume; see build/start.sh). This app reads the status for the page,
- * logs the box in with the auth key from the installer or the page, and switches the optional
- * AI Connect sharing (Serve/Funnel). Every command line is fixed here: nothing from a request is
+ * TS_AUTH_ONCE, state in the volume; see build/start.sh). This app reads the status for the page
+ * (with the sign-in link), logs the box in with an auth key when the owner uses one, and switches
+ * the options: exit node and AI Connect sharing (Serve/Funnel). Every command line is fixed here: nothing from a request is
  * ever passed to a command, and an auth key goes to tailscale in a file, never on a command line.
  */
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Config } from "./config.js";
+import { holds, type Config } from "./config.js";
+import { writeFileAtomic } from "./files.js";
 import { errorMessage, redact, type Logger } from "./log.js";
 
 export type State = "starting" | "needs-login" | "logging-in" | "needs-approval" | "running" | "stopped" | "error";
@@ -27,20 +28,24 @@ export interface Status {
   routeOffered: boolean;
   /** ... and the owner approved it in the Tailscale admin console (this box serves it) */
   routeApproved: boolean;
+  /** An approved route leads to the AVADO: the one above, or the wider 172.33.0.0/16 of 0.2.6. */
+  reachable: boolean;
   /** Another device already serves the same network (usually a second AVADO): its name. */
   routeClash: string | null;
-  /** This box offers itself as an exit node (TS_EXTRA_ARGS=--advertise-exit-node, like DAppNode) */
+  /** This box offers itself as an exit node (a switch on the page, off by default) */
   exitNodeOffered: boolean;
   /** ... and the owner allowed it in the Tailscale admin console */
   exitNodeApproved: boolean;
   /** When the box's Tailscale login runs out (null: never, the owner switched key expiry off). */
   keyExpiry: string | null;
+  /** ... and that is at most 30 days away. */
+  expiresSoon: boolean;
   /**
-   * The box's DNS as nameserver in the owner's Tailscale settings: "global" (Override DNS servers on,
-   * DAppNode's way), "split" (restricted to my.ava.do), "not-override" (added, but Override is off,
-   * so phones keep their own DNS), "none", or null when it cannot be read.
+   * The box was logged in and is not any more, without "Log out" on the page: "expired" (the login
+   * ran out) or "signed-out" (for example removed in the Tailscale admin console).
    */
-  dns: "global" | "split" | "not-override" | "none" | null;
+  signedOut: "expired" | "signed-out" | null;
+  dns: DnsSetting | null;
   /** Other devices in the account that are online now (the owner's phone or laptop). */
   peersOnline: number;
   mcpShared: boolean;
@@ -51,6 +56,15 @@ export interface Status {
   notice: string | null;
   version: string | null;
 }
+
+/**
+ * The box's DNS as nameserver in the owner's Tailscale settings. Right for my.ava.do: "split"
+ * (Restrict to domain, what the page asks for) and "global" (the only nameserver, with Override DNS
+ * servers on). Not right: "mixed" (other nameservers next to it answer too), "not-override" (added
+ * without Override, so phones keep their own DNS), "wrong-domain" (restricted to another name) and
+ * "none".
+ */
+export type DnsSetting = "split" | "global" | "mixed" | "not-override" | "wrong-domain" | "none";
 
 export type Exec = (args: string[], timeoutMs?: number) => Promise<{ stdout: string; stderr: string }>;
 
@@ -79,8 +93,11 @@ export function defaultDeps(config: Config): TailscaleDeps {
 }
 
 const EXIT_ROUTES = ["0.0.0.0/0", "::/0"];
+const WARN_BEFORE_EXPIRY_MS = 30 * 86_400_000;
 
 export interface UpOptions {
+  /** The owner's choice on the page; null: not chosen, TS_EXTRA_ARGS decides. */
+  exitNode?: boolean | null;
   /** A file holding an auth key: log in without the browser. */
   authKeyFile?: string;
 }
@@ -100,9 +117,12 @@ export function commands(config: Config) {
       "--accept-routes=false",
       `--advertise-routes=${config.routes.join(",")}`,
       `--hostname=${config.hostname}`,
-      ...config.extraArgs,
+      // Tailscale refuses an argument that is there twice (start.sh does the same for containerboot)
+      ...config.extraArgs.filter((a) => a !== "--reset" && (o.exitNode == null || !/^--advertise-exit-node(=|$)/.test(a))),
+      ...(o.exitNode == null ? [] : [`--advertise-exit-node=${o.exitNode}`]),
       ...(o.authKeyFile ? [`--auth-key=file:${o.authKeyFile}`, "--timeout=90s"] : ["--timeout=600s"]),
     ],
+    exitNode: (on: boolean) => ["set", `--advertise-exit-node=${on}`],
     logout: ["logout"],
     serveOn: ["serve", "--bg", "--yes", "--https=443", relay],
     serveOff: ["serve", "--https=443", "off"],
@@ -172,14 +192,24 @@ interface NetmapDns {
   DNS?: { Resolvers?: DnsResolver[] | null; FallbackResolvers?: DnsResolver[] | null; Routes?: Record<string, DnsResolver[] | null> | null } | null;
 }
 
+const BOX_NAME = "my.ava.do";
+
 /** Where the box's DNS shows up in the account's DNS settings (from `tailscale debug netmap`). */
-export function dnsSetting(netmap: NetmapDns, server: string): "global" | "split" | "not-override" | "none" {
-  const has = (list: DnsResolver[] | null | undefined) => (list ?? []).some((r) => (r?.Addr ?? "").replace(/:53$/, "") === server);
+export function dnsSetting(netmap: NetmapDns, server: string): DnsSetting {
+  const isBox = (r: DnsResolver) => (r?.Addr ?? "").replace(/:53$/, "") === server;
+  const has = (list: DnsResolver[] | null | undefined) => (list ?? []).some(isBox);
   const dns = netmap.DNS ?? {};
-  if (has(dns.Resolvers)) return "global";
-  if (has(dns.Routes?.["my.ava.do"]) || has(dns.Routes?.["my.ava.do."])) return "split";
+  // As Tailscale does it: a nameserver restricted to the name's domain (the longest match) comes
+  // before the nameservers for everything.
+  const restricted = Object.entries(dns.Routes ?? {}).map(([domain, list]) => ({ domain: domain.toLowerCase().replace(/\.$/, ""), list }));
+  const match = restricted
+    .filter(({ domain }) => BOX_NAME === domain || BOX_NAME.endsWith(`.${domain}`))
+    .sort((x, y) => y.domain.length - x.domain.length)[0];
+  if (match) return has(match.list) ? "split" : "none";
+  // On the internet my.ava.do is another address, so a second nameserver can send a phone there
+  if (has(dns.Resolvers)) return dns.Resolvers!.every(isBox) ? "global" : "mixed";
   if (has(dns.FallbackResolvers)) return "not-override";
-  return "none";
+  return restricted.some(({ list }) => has(list)) ? "wrong-domain" : "none";
 }
 
 const OWN_SERVER_NO_HTTPS =
@@ -201,6 +231,10 @@ export class Tailscale {
   private dnsCache: { at: number; value: Status["dns"] } | null = null;
   /** since when tailscaled has not answered (it is started by containerboot next to this app) */
   private downSince: number | null = null;
+  /** The last login (login.json in the volume): after it expired, Tailscale itself no longer knows. */
+  private lastLogin: { keyExpiry: string | null } | null;
+  /** The owner's exit node choice; start.sh hands the same file to containerboot. */
+  private exitNode: boolean | null;
   private busy: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -210,7 +244,40 @@ export class Tailscale {
     private readonly now: () => number = Date.now,
   ) {
     if (config.authKeyInvalid) {
-      this.notice = "The auth key you entered when installing does not look like a Tailscale key (it starts with tskey-auth-). Paste a new one in step 1.";
+      this.notice = "The auth key you entered when installing does not look like a Tailscale key (it starts with tskey-auth-). Use Sign in with Tailscale below instead.";
+    }
+    this.lastLogin = this.readLastLogin();
+    const choice = this.read("exit-node");
+    this.exitNode = choice === "true" ? true : choice === "false" ? false : null;
+  }
+
+  private read(name: string): string | null {
+    try {
+      return readFileSync(path.join(this.config.stateDir, name), "utf8").trim();
+    } catch {
+      return null;
+    }
+  }
+
+  private readLastLogin(): { keyExpiry: string | null } | null {
+    try {
+      const v = JSON.parse(this.read("login.json") ?? "null") as { keyExpiry?: unknown } | null;
+      return v && typeof v === "object" ? { keyExpiry: typeof v.keyExpiry === "string" ? v.keyExpiry : null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Remembers that the box is logged in and until when; null: the owner logged it out. */
+  private async rememberLogin(login: { keyExpiry: string | null } | null): Promise<void> {
+    if (JSON.stringify(login) === JSON.stringify(this.lastLogin)) return;
+    this.lastLogin = login;
+    const file = path.join(this.config.stateDir, "login.json");
+    try {
+      if (login) await writeFileAtomic(file, JSON.stringify(login));
+      else await rm(file, { force: true });
+    } catch (e) {
+      this.logger.warn(`cannot save the login date: ${errorMessage(e)}`);
     }
   }
 
@@ -308,7 +375,8 @@ export class Tailscale {
     if (state === "needs-login" && this.up) state = "logging-in";
     const dnsName = ts?.Self?.DNSName ? ts.Self.DNSName.replace(/\.$/, "") : null;
     const subnet = this.config.avadoSubnet;
-    const routeApproved = (ts?.Self?.PrimaryRoutes ?? []).includes(subnet);
+    const served = ts?.Self?.PrimaryRoutes ?? [];
+    const routeApproved = served.includes(subnet);
     const p = ts ? await this.prefs() : null;
     const routeOffered = p ? p.route : this.config.routes.includes(subnet);
     let routeClash: string | null = null;
@@ -335,20 +403,27 @@ export class Tailscale {
         /* no serve config yet */
       }
     }
+    const keyExpiry = state === "running" && ts?.Self?.KeyExpiry ? ts.Self.KeyExpiry : null;
+    if (state === "running") await this.rememberLogin({ keyExpiry });
+    const waiting = state === "needs-login" || state === "logging-in";
+    const wasUntil = this.lastLogin?.keyExpiry;
     const mcpUrl = mcpShared && dnsName ? `https://${dnsName}/mcp` : null;
     const link = ts?.AuthURL || "";
     const status: Status = {
       state,
-      authUrl: (state === "needs-login" || state === "logging-in") && isLoginLink(link, this.config.loginServer) ? link : null,
+      authUrl: waiting && isLoginLink(link, this.config.loginServer) ? link : null,
       dnsName,
       ips: ts?.Self?.TailscaleIPs ?? ts?.TailscaleIPs ?? [],
       tailnet: ts?.CurrentTailnet?.Name ?? null,
       routeOffered,
       routeApproved,
+      reachable: served.some((r) => !EXIT_ROUTES.includes(r) && holds(r, subnet)),
       routeClash: routeOffered && !routeApproved ? routeClash : null,
       exitNodeOffered: p?.exitNode ?? false,
       exitNodeApproved: ts?.Self?.ExitNodeOption === true,
-      keyExpiry: state === "running" && ts?.Self?.KeyExpiry ? ts.Self.KeyExpiry : null,
+      keyExpiry,
+      expiresSoon: keyExpiry !== null && Date.parse(keyExpiry) - this.now() <= WARN_BEFORE_EXPIRY_MS,
+      signedOut: !waiting || !this.lastLogin ? null : wasUntil && Date.parse(wasUntil) <= this.now() ? "expired" : "signed-out",
       dns: state === "running" ? await this.dns() : null,
       peersOnline: state === "running" ? peersOnline : 0,
       mcpShared,
@@ -368,15 +443,15 @@ export class Tailscale {
   }
 
   /**
-   * Browser login: `tailscale up` prints a login link, the page shows it with a QR code. (After a
-   * start, containerboot already waits for a login and the link is there by itself; this is for
-   * when it is not, e.g. after "Log out".)
+   * Browser login: `tailscale up` prints a login link, the page shows it as its main button with a QR
+   * code. (containerboot waits for a login by itself, also after "Log out" and an expired login, so
+   * the link is normally there; this asks for a new one when it is not.)
    */
   login(): Promise<void> {
     return this.serial(async () => {
       this.notice = null;
       this.up?.kill();
-      this.up = this.deps.spawnUp(commands(this.config).up({}));
+      this.up = this.deps.spawnUp(commands(this.config).up({ exitNode: this.exitNode }));
       // `tailscale up` ends by itself after 10 minutes (--timeout); forget it then
       const handle = this.up;
       setTimeout(() => {
@@ -398,14 +473,14 @@ export class Tailscale {
       const file = path.join(this.config.stateDir, `.authkey-${randomBytes(6).toString("hex")}`);
       try {
         await writeFile(file, key, { mode: 0o600 });
-        await this.deps.exec(commands(this.config).up({ authKeyFile: file }), 100_000);
+        await this.deps.exec(commands(this.config).up({ authKeyFile: file, exitNode: this.exitNode }), 100_000);
         this.logger.info(`logged in with an auth key (${from === "page" ? "from the page" : "from the app's settings"})`);
       } catch (e) {
         const why = keyProblem(errorMessage(e));
         this.logger.warn(`login with an auth key failed: ${why}`);
         this.notice =
           from === "settings"
-            ? `The auth key you entered when installing was not accepted: ${why}. Make a new reusable key and paste it in step 1.`
+            ? `The auth key you entered when installing was not accepted: ${why}. Use Sign in with Tailscale below instead.`
             : `That auth key was not accepted: ${why}. Make a new reusable key and try again.`;
         throw new Error(this.notice);
       } finally {
@@ -418,7 +493,7 @@ export class Tailscale {
    * TS_AUTHKEY from the installer, used only while the box is not logged in yet (TS_AUTH_ONCE, as
    * in DAppNode's package): after a restart or update the saved identity is kept and the key is
    * not used again. containerboot does not get the key (start.sh), so a rejected key never makes
-   * the app restart over and over, and the login link keeps working.
+   * the app restart over and over, and the sign-in link keeps working.
    */
   async autoLogin(waitMs = 120_000): Promise<void> {
     if (!this.config.authKey) return;
@@ -438,6 +513,19 @@ export class Tailscale {
       this.up = null;
       this.notice = null;
       await this.run(commands(this.config).logout, "log out");
+      await this.rememberLogin(null);
+    });
+  }
+
+  /**
+   * Offers the box as an exit node (the owner still allows it in the Tailscale admin console), or
+   * stops that. The choice is kept in the volume: containerboot's next login must not undo it.
+   */
+  setExitNode(on: boolean): Promise<void> {
+    return this.serial(async () => {
+      await this.run(commands(this.config).exitNode(on), on ? "offer the exit node" : "switch the exit node off");
+      this.exitNode = on;
+      await writeFileAtomic(path.join(this.config.stateDir, "exit-node"), `${on}\n`);
     });
   }
 

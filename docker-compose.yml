@@ -1,7 +1,7 @@
 version: '3.4'
 services:
   tailscale.avado.dnp.dappnode.eth:
-    image: 'tailscale.avado.dnp.dappnode.eth:0.2.6'
+    image: 'tailscale.avado.dnp.dappnode.eth:0.2.7'
     build:
       context: .
       dockerfile: build/Dockerfile
@@ -10,8 +10,8 @@ services:
       - '/dev/net/tun:/dev/net/tun'
     environment:
       - TS_AUTHKEY=
-      - TS_ROUTES=172.33.0.0/16
-      - TS_EXTRA_ARGS=--advertise-exit-node
+      - TS_ROUTES=172.33.0.0/23
+      - TS_EXTRA_ARGS=
       - TS_DEBUG_FIREWALL_MODE=auto
     cap_add:
       - NET_ADMIN

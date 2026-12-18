@@ -15,6 +15,8 @@ const ts = new Tailscale(config, logger);
 ts.removeLeftoverKeys();
 // The auth key from the installer logs the box in by itself, once (the identity is then kept)
 void ts.autoLogin();
+// Keeps the login's end date on record also while nobody looks at the page (an expired login)
+setInterval(() => void ts.status(true).catch(() => {}), 5 * 60_000).unref();
 
 const app = createApp(config, logger, ts);
 const page = http.createServer(app);
