@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/theme.css" />
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/style.css" />
+    <script src="/steps.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -30,70 +31,79 @@
 
       <section class="card">
         <ol class="checklist">
-          <li id="step-1">
-            <div class="step-head"><span class="step-title">Connect this AVADO</span><span class="tick" id="tick-1"></span></div>
-            <div id="key-form">
-              <p>Paste a reusable key from Tailscale → Settings → Keys.</p>
-              <div class="actions">
-                <a class="button ghost" href="https://login.tailscale.com/admin/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>
-                <input type="password" id="auth-key" class="input" autocomplete="off" spellcheck="false" placeholder="tskey-auth-…" aria-label="Tailscale auth key" />
-                <button type="button" class="button" id="login-key">Connect</button>
+          <li id="step-signIn">
+            <div class="step-head"><span class="step-title">Sign in with Tailscale</span><span class="tick"></span></div>
+            <div id="sign-in">
+              <p>Use your Tailscale account, or make a free one there. Press Connect, then come back here.</p>
+              <a class="button main" id="sign-in-link" target="_blank" rel="noopener noreferrer" hidden>Sign in with Tailscale</a>
+              <div id="sign-in-wait">
+                <button type="button" class="button main" disabled>Sign in with Tailscale</button>
+                <p class="muted small" id="sign-in-wait-text" role="status">Getting your sign-in link…</p>
+                <button type="button" class="button ghost" id="sign-in-again" hidden>Try again</button>
               </div>
-              <p class="muted small" id="login-msg" role="status"></p>
+              <details class="qr" id="qr-box" hidden>
+                <summary>Use another device: show a QR code</summary>
+                <img id="qr" alt="QR code of the Tailscale sign-in link" width="176" height="176" />
+              </details>
+              <p class="muted small">Only you should open this link: whoever signs in adds this AVADO to their Tailscale.</p>
             </div>
+            <a class="button ghost" id="approve-device" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer" hidden>Open Machines</a>
           </li>
-          <li id="step-2">
-            <div class="step-head"><span class="step-title">Approve its routes</span><span class="tick" id="tick-2"></span></div>
+          <li id="step-route">
+            <div class="step-head"><span class="step-title">Approve its route</span><span class="tick"></span></div>
             <p>
-              At <strong class="machine-name">avado</strong>, choose Edit route settings. Tick
-              <button type="button" class="copy" data-copy="172.33.0.0/16">172.33.0.0/16</button> and Use as exit node.
+              In Machines, open the <strong>⋯</strong> menu of <strong class="machine-name">avado</strong> and choose
+              <strong>Edit subnet routes</strong>. Tick <button type="button" class="copy" id="route" data-copy="172.33.0.0/23">172.33.0.0/23</button> and save.
             </p>
-            <a class="button ghost" href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Open Machines</a>
+            <a class="button ghost" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Open Machines</a>
             <p class="muted small">
-              Your Tailscale devices can then also reach the AVADO's login. If its password is still avado, change it
-              (<a href="#more-password" id="password-how">how</a>).
+              Your Tailscale devices can then also reach the AVADO's own login. Is its password still avado?
+              <a href="https://docs.ava.do/your-avado/keep-your-avado-safe/change-box-password" target="_blank" rel="noopener noreferrer">Change it</a>.
             </p>
           </li>
-          <li id="step-3">
-            <div class="step-head"><span class="step-title">Add the AVADO as DNS</span><span class="tick" id="tick-3"></span></div>
+          <li id="step-stay">
+            <div class="step-head"><span class="step-title">Keep it logged in</span><span class="tick"></span></div>
             <p>
-              Add nameserver → Custom:
-              <button type="button" class="copy" data-copy="172.33.1.2">172.33.1.2</button>. Turn on Override DNS servers.
+              In Machines, open the <strong>⋯</strong> menu of <strong class="machine-name">avado</strong> again and choose
+              <strong>Disable key expiry</strong>. Otherwise Tailscale logs it out <span id="expiry-date">after 180 days</span>.
             </p>
-            <a class="button ghost" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer">Open DNS</a>
+            <a class="button ghost" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Open Machines</a>
           </li>
-          <li id="step-4">
-            <div class="step-head"><span class="step-title">Connect your phone or laptop</span><span class="tick" id="tick-4"></span></div>
-            <p>Install Tailscale, log in with the same account, press Connect.</p>
+          <li id="step-dns">
+            <div class="step-head"><span class="step-title">Add the AVADO as DNS</span><span class="tick"></span></div>
+            <p>
+              Choose Add nameserver → Custom and enter <button type="button" class="copy" data-copy="172.33.1.2">172.33.1.2</button>. Switch on
+              <strong>Restrict to domain</strong>, enter <button type="button" class="copy" data-copy="my.ava.do">my.ava.do</button> and save.
+            </p>
+            <a class="button ghost" href="https://console.tailscale.com/admin/dns" target="_blank" rel="noopener noreferrer">Open DNS</a>
+          </li>
+          <li id="step-device">
+            <div class="step-head"><span class="step-title">Connect your phone or laptop</span><span class="tick"></span></div>
+            <p>Install Tailscale there, sign in with the same account and press Connect. Then open http://my.ava.do.</p>
             <a class="button ghost" href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get the app</a>
           </li>
-          <li id="step-5">
-            <div class="step-head"><span class="step-title">Open my.ava.do</span></div>
-            <a class="button ghost" href="http://my.ava.do" target="_blank" rel="noopener noreferrer">Open my.ava.do</a>
-          </li>
         </ol>
-        <p class="muted small" id="expiry-tip" hidden></p>
       </section>
 
       <details class="card more" id="more">
         <summary>More options</summary>
 
-        <div class="more-item">
-          <h3>Log in with a link instead of a key</h3>
-          <div class="actions"><button type="button" class="button ghost" id="login">Show a login link</button></div>
-          <div class="login-link" id="login-link" hidden>
-            <p><a id="auth-url" href="#" target="_blank" rel="noopener noreferrer">Open the Tailscale login page</a> or scan the code with your phone.</p>
-            <img id="qr" alt="QR code of the Tailscale login link" width="200" height="200" />
-            <p class="muted small">Only you should open it: whoever logs in adds this AVADO to their Tailscale.</p>
+        <div class="more-item" id="key-form">
+          <h3>Use an auth key instead</h3>
+          <p class="muted small">Make a key in Tailscale under Settings → Keys and paste it here.</p>
+          <div class="actions">
+            <a class="button ghost" href="https://console.tailscale.com/admin/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>
+            <input type="password" id="auth-key" class="input" autocomplete="off" spellcheck="false" placeholder="tskey-auth-…" aria-label="Tailscale auth key" />
+            <button type="button" class="button" id="login-key">Connect</button>
           </div>
+          <p class="muted small" id="login-msg" role="status"></p>
         </div>
 
-        <div class="more-item">
-          <h3>DNS only for my.ava.do</h3>
-          <p class="muted small">
-            Instead of Override DNS servers, you can switch on Restrict to domain and enter <span class="mono">my.ava.do</span>. Your devices then
-            keep their own DNS for everything else.
-          </p>
+        <div class="more-item" id="exit-card" hidden>
+          <h3>Use your home internet when you are away</h3>
+          <p class="muted small">Your phone or laptop can send all its internet traffic through your AVADO. You don't need this to reach your AVADO.</p>
+          <label class="check"><input type="checkbox" id="exit-toggle" /> Offer this AVADO as an exit node</label>
+          <p class="muted small" id="exit-hint" hidden></p>
         </div>
 
         <div class="more-item">
@@ -102,21 +112,17 @@
         </div>
 
         <div class="more-item">
-          <h3>Two AVADOs in one Tailscale account</h3>
+          <h3>A second AVADO, or a new one</h3>
           <p class="muted small">
-            Both offer the same addresses, so only one works at a time. In Machines, untick the routes of the AVADO you do not need from afar.
+            All AVADOs use the same addresses, so only one works at a time. In Machines, untick the route of the AVADO you do not need from afar.
+            Remove an AVADO you no longer have.
           </p>
         </div>
 
-        <div class="more-item" id="more-password">
+        <div class="more-item">
           <h3>Who can reach this AVADO</h3>
           <p class="muted small">
-            Every device in your Tailscale account, the same as a device at home, including the AVADO's login (SSH). Add only your own devices.
-          </p>
-          <p class="muted small">
-            To change the AVADO's password (it starts as avado): on a computer with Tailscale on, open a terminal and type
-            <span class="mono">ssh avado@172.33.0.1</span>. Log in with the current password, type <span class="mono">passwd</span> and choose a new
-            one. Keep it safe: AVADO support asks for it when they help you. Not sure? Write to support@ava.do.
+            Every device in your Tailscale account, the same as a device at home, including the AVADO's own login. Add only your own devices.
           </p>
         </div>
 

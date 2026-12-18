@@ -20,9 +20,9 @@ export interface Config {
    * 172.33.1.2), offered to the owner's devices once the owner approves it in Tailscale.
    */
   routes: string[];
-  /** The route the page checks (the AVADO network). */
+  /** The route the page asks the owner to approve: the one of `routes` that leads to the AVADO. */
   avadoSubnet: string;
-  /** TS_EXTRA_ARGS, as containerboot uses it (default --advertise-exit-node, like DAppNode). */
+  /** TS_EXTRA_ARGS, as containerboot uses it. */
   extraArgs: string[];
   /** The box's DNS (bind) on the AVADO network: the owner adds it as nameserver in Tailscale. */
   dnsServer: string;
@@ -73,6 +73,26 @@ function readVersion(env: NodeJS.ProcessEnv): string {
 
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/;
 
+/**
+ * The AVADO network as one route. The network itself is 172.33.0.0/16, but everything on it lives in
+ * the first two blocks: Docker gives apps the lowest free address (172.33.0.x) and the fixed ones
+ * (DNS, Admin, WAMP) are 172.33.1.x. Narrower is better: a computer still joined to another AVADO's
+ * ZeroTier network has 172.33.0.0/22 there, and the narrowest route wins.
+ */
+const AVADO_ROUTE = "172.33.0.0/23";
+
+/** True when every address of `inner` is in `outer` (both like 172.33.0.0/23). */
+export function holds(outer: string, inner: string): boolean {
+  const parse = (cidr: string) => {
+    const [ip = "", bits = "32"] = cidr.split("/");
+    return { ip: ip.split(".").reduce((n, b) => n * 256 + Number(b), 0), bits: Number(bits) };
+  };
+  if (!CIDR.test(outer) || !CIDR.test(inner)) return false;
+  const [o, i] = [parse(outer), parse(inner)];
+  const size = 2 ** (32 - o.bits);
+  return o.bits <= i.bits && Math.floor(o.ip / size) === Math.floor(i.ip / size);
+}
+
 /** --login-server=URL or --login-server URL in TS_EXTRA_ARGS. */
 function loginServerIn(args: string[]): string | null {
   for (let i = 0; i < args.length; i++) {
@@ -86,13 +106,13 @@ function loginServerIn(args: string[]): string | null {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const hostname = (env.TS_HOSTNAME || "avado").toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(hostname)) throw new Error("TS_HOSTNAME must be a simple name like avado");
-  const routes = (env.TS_ROUTES ?? "172.33.0.0/16")
+  const routes = (env.TS_ROUTES ?? AVADO_ROUTE)
     .split(",")
     .map((r) => r.trim())
     .filter(Boolean);
-  for (const r of routes) if (!CIDR.test(r)) throw new Error("TS_ROUTES must look like 172.33.0.0/16");
-  const avadoSubnet = env.AVADO_SUBNET || "172.33.0.0/16";
-  const extraArgs = (env.TS_EXTRA_ARGS ?? "--advertise-exit-node").split(/\s+/).filter(Boolean);
+  for (const r of routes) if (!CIDR.test(r)) throw new Error("TS_ROUTES must look like 172.33.0.0/23");
+  const avadoSubnet = env.AVADO_SUBNET || routes.find((r) => r === AVADO_ROUTE) || routes.find((r) => holds(r, AVADO_ROUTE)) || AVADO_ROUTE;
+  const extraArgs = (env.TS_EXTRA_ARGS ?? "").split(/\s+/).filter(Boolean);
   const rawKey = (env.TS_AUTHKEY || env.TS_AUTH_KEY || "").trim();
   const authKey = rawKey && isAuthKey(rawKey) ? rawKey : null;
   const loginServer = (loginServerIn(extraArgs) || "").trim().replace(/\/+$/, "") || null;

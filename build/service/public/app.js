@@ -10,6 +10,7 @@
 
   var s = null;
   var busy = false;
+  var waitingSince = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -33,14 +34,6 @@
     $(id).hidden = !on;
   }
 
-  /** done: true = ✓, false = still to do (with an optional hint), null = nothing to show */
-  function tick(n, done, hint) {
-    var t = $("tick-" + n);
-    t.textContent = done ? "✓ Done" : hint || "";
-    t.className = done ? "tick ok" : "tick";
-    $("step-" + n).className = done ? "done" : "";
-  }
-
   function day(iso) {
     var d = new Date(iso);
     return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
@@ -54,58 +47,57 @@
     var names = document.querySelectorAll(".machine-name");
     for (var i = 0; i < names.length; i++) names[i].textContent = name;
 
-    // the five steps
-    tick(1, running, s.state === "needs-approval" ? "Approve " + name + " in Machines" : s.state === "starting" ? "Starting…" : "");
-    if (running) $("tick-1").textContent = "✓ " + name;
-    show("key-form", !running && s.state !== "needs-approval");
-
-    var routeOk = running && s.routeApproved;
-    var exitOk = running && (!s.exitNodeOffered || s.exitNodeApproved);
-    tick(2, routeOk && exitOk, running ? (routeOk ? "Use as exit node: not yet" : exitOk ? "Route: not yet" : "Not yet") : "");
-
-    var dnsOk = running && (s.dns === "global" || s.dns === "split");
-    tick(3, dnsOk, running && s.dns === "not-override" ? "Turn on Override DNS servers" : running && s.dns === "none" ? "Not yet" : "");
-
-    var deviceOk = running && s.peersOnline > 0;
-    tick(4, deviceOk, running ? "Not yet" : "");
-
-    var done = routeOk && exitOk && (dnsOk || s.dns === null) && deviceOk;
-    var v = $("verdict");
-    v.setAttribute("data-level", done ? "ok" : s.state === "error" ? "critical" : "warning");
-    $("headline").textContent = done
-      ? "Done — open http://my.ava.do on your phone with Tailscale on."
-      : s.state === "error"
-        ? "Tailscale is not running"
-        : s.state === "starting"
-          ? "Tailscale is starting…"
-          : "Set up Tailscale";
-    $("subline").textContent = done
-      ? ""
-      : s.state === "error"
-        ? "It starts again by itself. If this stays, restart the Tailscale app in the Admin."
-        : s.state === "starting"
-          ? "One moment."
-          : "Follow the steps below. It takes a few minutes.";
+    var view = avadoSteps(s, day);
+    Object.keys(view.steps).forEach(function (id) {
+      var step = view.steps[id];
+      var li = $("step-" + id);
+      var t = li.querySelector(".tick");
+      var done = step.done ? (id === "signIn" ? "✓ " + name : "✓ Done") : "";
+      t.textContent = done && step.hint ? done + ". " + step.hint : done || step.hint;
+      t.className = step.done ? "tick ok" : "tick";
+      li.className = !step.done ? "" : step.hint ? "done more-to-say" : "done";
+      li.hidden = view.signInOnly && id !== "signIn";
+    });
+    $("verdict").setAttribute("data-level", view.level);
+    $("headline").textContent = view.headline;
+    $("subline").textContent = view.sub;
 
     $("notice").textContent = s.notice || "";
     show("notice", !!s.notice);
     $("clash").textContent = s.routeClash
-      ? "Another device in your Tailscale (" + s.routeClash + ") already offers the same addresses, probably a second AVADO. Only one works at a time: in Machines, untick the routes of the one you do not need from afar."
+      ? "Another device in your Tailscale (" + s.routeClash + ") already offers the same addresses, probably a second AVADO. Only one works at a time: in Machines, untick the route of the one you do not need from afar."
       : "";
     show("clash", !!s.routeClash);
 
-    $("expiry-tip").textContent =
-      running && s.keyExpiry ? "Tip: in Machines, choose Disable key expiry for " + name + ". Otherwise Tailscale logs it out on " + day(s.keyExpiry) + "." : "";
-    show("expiry-tip", !!(running && s.keyExpiry));
+    // step 1: the sign-in link is the main button, with a QR code for another device
+    var link = !running && s.authUrl;
+    show("sign-in", !running && s.state !== "needs-approval");
+    show("approve-device", s.state === "needs-approval");
+    show("sign-in-link", !!link);
+    show("sign-in-wait", !link);
+    show("qr-box", !!(link && s.qr));
+    if (link) {
+      $("sign-in-link").href = link;
+      if (s.qr && $("qr").src !== s.qr) $("qr").src = s.qr;
+      waitingSince = 0;
+    } else if (!running) {
+      waitingSince = waitingSince || Date.now();
+      var long = Date.now() - waitingSince > 20000;
+      $("sign-in-wait-text").textContent = long ? "Still no link. Is your AVADO connected to the internet?" : "Getting your sign-in link…";
+      show("sign-in-again", long);
+    }
+    $("route").setAttribute("data-copy", s.subnet);
+    if ($("route").textContent !== "Copied") $("route").textContent = s.subnet;
+    $("expiry-date").textContent = running && s.keyExpiry ? "on " + day(s.keyExpiry) : "after 180 days";
 
     // More options
-    var link = !running && s.authUrl;
-    show("login-link", !!link);
-    $("login").hidden = running || !!link;
-    if (link) {
-      $("auth-url").href = link;
-      if (s.qr) $("qr").src = s.qr;
-    }
+    show("key-form", !running && s.state !== "needs-approval");
+    show("exit-card", running);
+    $("exit-toggle").checked = !!s.exitNodeOffered;
+    $("exit-hint").textContent = s.exitNodeApproved
+      ? "Ready. In the Tailscale app on your phone or laptop, choose " + name + " as exit node."
+      : "Now allow it: in Machines, open the ⋯ menu of " + name + ", choose Edit exit node, tick it and save.";
+    show("exit-hint", running && !!s.exitNodeOffered);
     show("mcp-card", running);
     show("logout-card", running);
     if (running) {
@@ -178,12 +170,9 @@
     });
   });
 
-  $("password-how").addEventListener("click", function () {
-    $("more").open = true;
-  });
-
-  $("login").addEventListener("click", function () {
-    act("/api/login", {}, $("login"));
+  $("sign-in-again").addEventListener("click", function () {
+    waitingSince = 0;
+    act("/api/login", {}, $("sign-in-again"));
   });
 
   $("login-key").addEventListener("click", function () {
@@ -197,6 +186,10 @@
       $("auth-key").value = "";
       $("login-msg").textContent = "";
     });
+  });
+
+  $("exit-toggle").addEventListener("change", function (e) {
+    act("/api/exit-node", { on: e.target.checked }, e.target);
   });
 
   $("logout").addEventListener("click", function () {
@@ -221,6 +214,9 @@
     }
     act("/api/funnel", { on: on, confirm: on ? "share on the internet" : undefined }, e.target);
   });
+
+  // On a phone the button is enough; on a computer the code saves typing the password there
+  $("qr-box").open = window.matchMedia("(min-width: 600px)").matches;
 
   refresh();
   setInterval(function () {

@@ -6,15 +6,15 @@
 #
 # containerboot, tailscale and tailscaled are the official static binaries,
 # copied from the official image pinned by digest. They run on the same node:22
-# base as the AI Connect package (shared layers on the box). Node 22.23.4 (security
-# release of 2026-10-20), checked 2026-11-04; AVADO Care still pins 22.23.2.
+# base as the AI Connect package. Node 22.24.0 is the security release of 2026-12-07,
+# checked 2026-12-18.
 
 # Base images, pinned by digest (the multi-arch index digest). The tag is only
 # a label; the digest decides. Update tag and digest together: get the digest
 # with `docker buildx imagetools inspect <image>:<tag>` (the "Digest:" line).
 ARG TAILSCALE_IMAGE=tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
-ARG NODE_IMAGE=node:22.23.4-bookworm@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd
-ARG NODE_SLIM_IMAGE=node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
+ARG NODE_IMAGE=node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
+ARG NODE_SLIM_IMAGE=node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 FROM --platform=linux/amd64 ${TAILSCALE_IMAGE} AS tailscale
 
@@ -65,8 +65,8 @@ ENV TS_STATE_DIR=/data/tailscale \
     TS_BOOT_TIMEOUT=1h \
     TS_DEBUG_FIREWALL_MODE=auto \
     TS_HOSTNAME=avado \
-    TS_ROUTES=172.33.0.0/16 \
-    TS_EXTRA_ARGS=--advertise-exit-node \
+    TS_ROUTES=172.33.0.0/23 \
+    TS_EXTRA_ARGS= \
     NODE_OPTIONS=--max-old-space-size=96 \
     NODE_ENV=production \
     STATE_DIR=/data \

@@ -1,9 +1,9 @@
 {
   "name": "tailscale.avado.dnp.dappnode.eth",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "upstream": "v1.106.6",
   "title": "Tailscale",
-  "description": "Reach your whole AVADO from your phone or laptop wherever you are, with your own free Tailscale account: the AVADO Admin at my.ava.do and every app open just like at home. Paste a reusable Tailscale auth key when you install, then follow the short checklist on the app's page. AVADO Remote Access keeps working as before. Your AI assistant can also reach AVADO AI Connect through Tailscale.",
+  "description": "Reach your whole AVADO from your phone or laptop wherever you are, with your own free Tailscale account: the AVADO Admin at my.ava.do and every app open just like at home. After installing, press Sign in with Tailscale on the app's page and follow the short checklist. AVADO Remote Access keeps working as before. Your AI assistant can also reach AVADO AI Connect through Tailscale.",
   "shortDescription": "Free private access to your whole AVADO with your own Tailscale account",
   "type": "service",
   "avadocategory": "thelab",
@@ -15,8 +15,8 @@
     ],
     "environment": [
       "TS_AUTHKEY=",
-      "TS_ROUTES=172.33.0.0/16",
-      "TS_EXTRA_ARGS=--advertise-exit-node",
+      "TS_ROUTES=172.33.0.0/23",
+      "TS_EXTRA_ARGS=",
       "TS_DEBUG_FIREWALL_MODE=auto"
     ],
     "ports": [],
@@ -42,8 +42,8 @@
           "type": "environment",
           "name": "TS_AUTHKEY"
         },
-        "title": "Tailscale auth key",
-        "description": "Make a reusable key in your [Tailscale settings](https://login.tailscale.com/admin/settings/keys) and paste it here. You can also leave it empty and sign in on the app's page later.",
+        "title": "Tailscale auth key (not needed)",
+        "description": "Leave this empty: after installing, you sign in with one button on the app's page. If you prefer a key, make one in your [Tailscale settings](https://console.tailscale.com/admin/settings/keys) and paste it here.",
         "secret": true,
         "required": false
       }

@@ -46,22 +46,33 @@
   color: rgb(var(--fg));
 }
 
-.login-link {
-  margin-top: var(--space-lg);
-  display: grid;
-  gap: var(--space-sm);
-  justify-items: start;
+.qr {
+  margin: var(--space-md) 0;
 }
 
-.login-link img {
+.qr summary::before {
+  content: "▸";
+  margin-right: var(--space-sm);
+}
+
+.qr[open] summary::before {
+  content: "▾";
+}
+
+.qr summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 0.9rem;
+  color: rgb(var(--fg-muted));
+}
+
+.qr img {
+  display: block;
   background: #fff;
   border-radius: var(--radius-control);
   padding: 8px;
-}
-
-.login-link a {
-  font-weight: 700;
-  color: rgb(var(--accent));
 }
 
 .danger-zone {
@@ -102,8 +113,16 @@
   color: rgb(var(--fg));
 }
 
-.card a {
+.card a:not(.button) {
   color: rgb(var(--accent));
+}
+
+/* The one thing to press first */
+.button.main {
+  width: 100%;
+  max-width: 24rem;
+  justify-content: center;
+  font-size: 1.05rem;
 }
 
 /* The five steps: one short sentence and one button each, a live tick when done. */
@@ -142,8 +161,17 @@
   background: rgb(var(--verdict-ok));
 }
 
+/* A finished step needs no instructions any more (the last one is for the next phone or laptop) */
+.checklist > li.done:not(.more-to-say, #step-device) > :not(.step-head) {
+  display: none;
+}
+
 .checklist p {
   margin: var(--space-xs) 0 var(--space-sm);
+}
+
+.checklist .button + p {
+  margin-top: var(--space-md);
 }
 
 .step-head {
@@ -176,7 +204,7 @@
   min-height: 44px;
 }
 
-.checklist a.button {
+a.button {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
@@ -205,6 +233,10 @@
   border-top: 1px solid rgb(var(--border));
   padding-top: var(--space-md);
   margin-top: var(--space-md);
+}
+
+.more-item .actions {
+  margin-top: var(--space-sm);
 }
 
 .more-item h3 {
