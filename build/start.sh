@@ -6,9 +6,18 @@
 #    on a command line), so the sign-in link keeps working when a key is rejected.
 #  - the page (node), without any Linux capability except binding port 80, and no way to get one.
 # containerboot stops (after stopping tailscaled) when a login fails or nobody logs in within
-# TS_BOOT_TIMEOUT; it is started again here, so the page and its message stay. If the page stops,
-# everything stops and Docker starts the app again.
+# TS_BOOT_TIMEOUT; it is started again here, so the page and its message stay. If the page or the log
+# filter stops, everything stops and Docker starts the app again.
 set -u
+
+# The sign-in link adds this AVADO to the account of whoever opens it, and owners post their logs when
+# they ask for help. The page shows the link; the log does not. One filter for everything below.
+log=/tmp/log.fifo
+rm -f "$log" && mkfifo "$log"
+sed -u -E 's#(https?://[^ "]+/a/)[A-Za-z0-9]+#\1(hidden, see the page)#g; s/tskey-[A-Za-z0-9-]+/tskey-(hidden)/g' < "$log" &
+filter=$!
+exec > "$log" 2>&1
+
 mkdir -p "${TS_STATE_DIR:-/data/tailscale}" "$(dirname "${TS_SOCKET:-/var/run/tailscale/tailscaled.sock}")"
 
 # 0.2.6 offered 172.33.0.0/16 and an update keeps that setting. Offer the narrower route as well (see
@@ -34,7 +43,7 @@ extra_args() {
 
 boot_loop() {
   local cb=""
-  trap '[ -n "$cb" ] && kill -TERM "$cb" 2>/dev/null; wait; exit 0' TERM INT
+  trap '[ -n "$cb" ] && kill -TERM "$cb" 2>/dev/null && wait "$cb"; exit 0' TERM INT
   while true; do
     env -u TS_AUTHKEY -u TS_AUTH_KEY TS_EXTRA_ARGS="$(extra_args)" containerboot &
     cb=$!
@@ -51,15 +60,16 @@ boot=$!
 setpriv --no-new-privs --inh-caps=-all --bounding-set=-all,+net_bind_service node /usr/src/service/dist/server.js &
 page=$!
 
+# Wait for these two only: the filter ends by itself, after the last one who writes to it.
 stop() {
   kill -TERM "$page" "$boot" 2>/dev/null
-  wait
+  wait "$page" "$boot"
   exit 0
 }
 trap stop TERM INT
 
-wait -n "$boot" "$page"
+wait -n "$boot" "$page" "$filter"
 code=$?
 kill -TERM "$page" "$boot" 2>/dev/null
-wait
+wait "$page" "$boot"
 exit "$code"
