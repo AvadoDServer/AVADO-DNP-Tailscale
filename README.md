@@ -196,7 +196,7 @@ routes `172.33.0.0/16` and `10.20.0.0/24` (AVADO has no such network).
 
 ```
 cd build/service && yarn install --frozen-lockfile && yarn lint && yarn test   # Node 22
-docker buildx build --platform linux/amd64 --load -f build/Dockerfile -t tailscale.avado.dnp.dappnode.eth:0.2.7 .
+docker buildx build --platform linux/amd64 --load -f build/Dockerfile -t tailscale.avado.dnp.dappnode.eth:0.2.8 .
 ```
 
 End to end without a Tailscale account: run Headscale with `my.ava.do` → `172.33.1.2` as split

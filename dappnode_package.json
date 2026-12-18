@@ -1,6 +1,6 @@
 {
   "name": "tailscale.avado.dnp.dappnode.eth",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "upstream": "v1.106.6",
   "title": "Tailscale",
   "description": "Reach your whole AVADO from your phone or laptop wherever you are, with your own free Tailscale account: the AVADO Admin at my.ava.do and every app open just like at home. After installing, press Sign in with Tailscale on the app's page and follow the short checklist. AVADO Remote Access keeps working as before. Your AI assistant can also reach AVADO AI Connect through Tailscale.",

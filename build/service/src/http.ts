@@ -18,7 +18,7 @@ export const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  "frame-ancestors 'self' http://my.ava.do https://my.ava.do",
+  "frame-ancestors 'self' http://my.ava.do https://admin.my.ava.do",
 ].join("; ");
 
 const MIME: Record<string, string> = {
