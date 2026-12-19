@@ -4,7 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { loadConfig } from "../src/config.js";
-import { createApp, publicStatus } from "../src/http.js";
+import { PAGE_CSP, createApp, publicStatus } from "../src/http.js";
 import { silentLogger } from "../src/log.js";
 import { createRelay, isMcpPath, isSignInPath } from "../src/relay.js";
 import { redact } from "../src/redact.js";
@@ -582,4 +582,12 @@ test("the page API switches the exit node", async () => {
   assert.equal((await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"on":true}' })).status, 403);
   assert.equal((await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Avado-Request": "1" }, body: '{"on":true}' })).status, 200);
   assert.ok(box.calls.some((c) => c.join(" ") === "set --advertise-exit-node=true"));
+});
+
+test("the Admin may show the page in a frame, at both of its addresses", () => {
+  const rule = PAGE_CSP.split("; ").find((x) => x.startsWith("frame-ancestors "))!.split(" ");
+  assert.ok(rule.includes("http://my.ava.do"));
+  // The secure Admin. The box's certificate does not cover my.ava.do itself.
+  assert.ok(rule.includes("https://admin.my.ava.do"));
+  assert.ok(!rule.some((x) => x.includes("*")), "no other page of the box");
 });
